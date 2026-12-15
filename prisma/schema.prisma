@@ -63,29 +63,247 @@ model VerificationToken {
   @@unique([identifier, token])
 }
 
-model InventoryItem {
+model Supplier {
+  id           String         @id @default(cuid())
+  name         String
+  slug         String         @unique
+  contactEmail String?
+  website      String?
+  country      String?
+  status       SupplierStatus @default(ACTIVE)
+  riskScore    Int            @default(0) // 0 (trusted) .. 100 (high risk)
+  notes        String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  inventoryItems InventoryItem[]
+  components     Component[]
+  shipments      Shipment[]
+
+  @@index([name])
+  @@index([status])
+}
+
+enum SupplierStatus {
+  ACTIVE
+  PENDING
+  SUSPENDED
+}
+
+model Component {
+  id         String    @id @default(cuid())
+  name       String
+  version    String
+  ecosystem  Ecosystem
+  license    String?
+  purl       String?   @unique // package URL, e.g. pkg:npm/lodash@4.17.21
+  checksum   String? // sha256 of the delivered artifact
+  supplierId String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  supplier        Supplier?                @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  sbomEntries     SbomEntry[]
+  vulnerabilities ComponentVulnerability[]
+
+  @@unique([name, version, ecosystem])
+  @@index([supplierId])
+  @@index([ecosystem])
+}
+
+enum Ecosystem {
+  NPM
+  PYPI
+  MAVEN
+  NUGET
+  GO
+  CARGO
+  RUBYGEMS
+  DOCKER
+  OS
+  OTHER
+}
+
+model Sbom {
   id          String     @id @default(cuid())
   name        String
-  description String?
-  quantity    Int        @default(0)
-  sku         String     @unique
-  location    String?
-  status      String     @default("IN_STOCK") // IN_STOCK | OUT_OF_STOCK | PENDING
+  version     String
+  format      SbomFormat @default(CYCLONE_DX)
+  source      String? // CI job / repository that produced the SBOM
+  generatedAt DateTime   @default(now())
   createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
-  auditLogs   AuditLog[]
+
+  entries SbomEntry[]
+
+  @@unique([name, version, format])
+}
+
+enum SbomFormat {
+  CYCLONE_DX
+  SPDX
+}
+
+model SbomEntry {
+  id           String   @id @default(cuid())
+  sbomId       String
+  componentId  String
+  license      String? // license as declared by the SBOM
+  supplierName String? // supplier as declared by the SBOM
+  createdAt    DateTime @default(now())
+
+  sbom      Sbom      @relation(fields: [sbomId], references: [id], onDelete: Cascade)
+  component Component @relation(fields: [componentId], references: [id], onDelete: Cascade)
+
+  @@unique([sbomId, componentId])
+  @@index([componentId])
+}
+
+model Vulnerability {
+  id             String                @id @default(cuid())
+  identifier     String                @unique // CVE-2026-1234 or GHSA-xxxx-yyyy-zzzz
+  title          String
+  description    String?
+  severity       VulnerabilitySeverity
+  cvssScore      Float?
+  publishedAt    DateTime?
+  patchedVersion String?
+  url            String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  components ComponentVulnerability[]
+
+  @@index([severity])
+}
+
+enum VulnerabilitySeverity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+  UNKNOWN
+}
+
+model ComponentVulnerability {
+  id              String              @id @default(cuid())
+  componentId     String
+  vulnerabilityId String
+  status          VulnerabilityStatus @default(OPEN)
+  detectedAt      DateTime            @default(now())
+  resolvedAt      DateTime?
+  notes           String?
+
+  component     Component     @relation(fields: [componentId], references: [id], onDelete: Cascade)
+  vulnerability Vulnerability @relation(fields: [vulnerabilityId], references: [id], onDelete: Cascade)
+
+  @@unique([componentId, vulnerabilityId])
+  @@index([vulnerabilityId])
+  @@index([status])
+}
+
+enum VulnerabilityStatus {
+  OPEN
+  MITIGATED
+  IGNORED
+  PATCHED
+}
+
+model Shipment {
+  id             String         @id @default(cuid())
+  reference      String         @unique
+  supplierId     String?
+  status         ShipmentStatus @default(PENDING)
+  carrier        String?
+  trackingNumber String?
+  expectedAt     DateTime?
+  receivedAt     DateTime?
+  notes          String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  supplier Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  items    ShipmentItem[]
+
+  @@index([supplierId])
+  @@index([status])
+}
+
+enum ShipmentStatus {
+  PENDING
+  IN_TRANSIT
+  DELIVERED
+  CANCELLED
+}
+
+model ShipmentItem {
+  id              String @id @default(cuid())
+  shipmentId      String
+  inventoryItemId String
+  quantity        Int
+  unitCost        Float?
+
+  shipment      Shipment      @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@unique([shipmentId, inventoryItemId])
+  @@index([inventoryItemId])
+}
+
+model StockMovement {
+  id              String            @id @default(cuid())
+  inventoryItemId String
+  type            StockMovementType
+  quantity        Int // signed delta for ADJUSTMENT, positive amount otherwise
+  reason          String?
+  reference       String? // PO number, shipment reference, ticket
+  actorId         String?
+  createdAt       DateTime          @default(now())
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryItemId, createdAt])
+  @@index([type])
+}
+
+enum StockMovementType {
+  RECEIPT
+  ISSUE
+  ADJUSTMENT
+  TRANSFER
+}
+
+model InventoryItem {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  quantity    Int      @default(0)
+  sku         String   @unique
+  location    String?
+  status      String   @default("IN_STOCK") // IN_STOCK | OUT_OF_STOCK | PENDING
+  supplierId  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  supplier       Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  auditLogs      AuditLog[]
+  shipmentItems  ShipmentItem[]
+  stockMovements StockMovement[]
+
+  @@index([supplierId])
+  @@index([status])
+  @@index([name])
 }
 
 model AuditLog {
-  id             String         @id @default(cuid())
-  action         AuditAction
-  itemId         String?
-  itemName       String?
-  actorId        String?
-  actorEmail     String?
-  metadata       String? // JSON summary of the change, e.g. {"name":"old -> new"}
-  createdAt      DateTime       @default(now())
-  inventoryItem  InventoryItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  id            String         @id @default(cuid())
+  action        AuditAction
+  itemId        String?
+  itemName      String?
+  actorId       String?
+  actorEmail    String?
+  metadata      String? // JSON summary of the change, e.g. {"name":"old -> new"}
+  createdAt     DateTime       @default(now())
+  inventoryItem InventoryItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
 
   @@index([actorId])
   @@index([itemId])

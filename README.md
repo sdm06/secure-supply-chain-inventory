@@ -123,7 +123,7 @@ src/
   auth.ts         # NextAuth config
   proxy.ts        # Next.js proxy (edge auth gate for /dashboard)
 prisma/
-  schema.prisma   # User, InventoryItem, AuditLog
+  schema.prisma   # users/auth, inventory, suppliers, components, SBOMs, vulnerabilities, shipments, stock movements
   migrations/     # versioned SQL migrations
 Dockerfile        # multi-stage non-root production image
 docker-entrypoint.sh
